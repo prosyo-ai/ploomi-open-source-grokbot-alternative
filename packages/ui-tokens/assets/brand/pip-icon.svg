@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <radialGradient id="pip-body" cx="34%" cy="26%" r="82%">
+    <stop offset="0" stop-color="#a48fff"/>
+    <stop offset="0.38" stop-color="#6D4AFF"/>
+    <stop offset="0.86" stop-color="#4e35b8"/>
+    <stop offset="1" stop-color="#3c298c"/>
+  </radialGradient>
+  <linearGradient id="pip-shade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0.55" stop-color="#140A40" stop-opacity="0"/>
+    <stop offset="1" stop-color="#140A40" stop-opacity="0.34"/>
+  </linearGradient>
+  <linearGradient id="pip-rim" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0.62" stop-color="#e9e4ff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#e9e4ff" stop-opacity="0.8"/>
+  </linearGradient>
+  <linearGradient id="pip-visor" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#2B2641"/>
+    <stop offset="1" stop-color="#0D0B17"/>
+  </linearGradient>
+  <radialGradient id="pip-ear" cx="40%" cy="35%" r="75%">
+    <stop offset="0" stop-color="#9980ff"/>
+    <stop offset="1" stop-color="#4c34b3"/>
+  </radialGradient>
+  <linearGradient id="pip-stalk" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#372580"/>
+    <stop offset="0.5" stop-color="#573bcc"/>
+    <stop offset="1" stop-color="#312173"/>
+  </linearGradient>
+  <radialGradient id="pip-bulb" cx="36%" cy="30%" r="75%">
+    <stop offset="0" stop-color="#FFC2A8"/>
+    <stop offset="0.5" stop-color="#FF7A59"/>
+    <stop offset="1" stop-color="#E2492A"/>
+  </radialGradient>
+  <radialGradient id="pip-ground" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#000" stop-opacity="0.55"/>
+    <stop offset="1" stop-color="#000" stop-opacity="0"/>
+  </radialGradient>
+  <filter id="pip-soft" x="-50%" y="-50%" width="200%" height="200%">
+    <feGaussianBlur stdDeviation="14"/>
+  </filter>
+  <filter id="pip-glow" x="-80%" y="-80%" width="260%" height="260%">
+    <feGaussianBlur stdDeviation="22"/>
+  </filter>
+  <filter id="pip-softer" x="-50%" y="-50%" width="200%" height="200%">
+    <feGaussianBlur stdDeviation="26"/>
+  </filter>
+  <clipPath id="pip-clip"><ellipse cx="512" cy="584" rx="340" ry="320"/></clipPath>
+  <clipPath id="pip-screen"><rect x="272" y="424" width="480" height="336" rx="150"/></clipPath>
+</defs><rect width="1024" height="1024" rx="224" fill="#14121F"/><ellipse cx="512" cy="580" rx="380" ry="360" fill="#6D4AFF" opacity="0.2" filter="url(#pip-softer)"/><ellipse cx="512" cy="914" rx="268" ry="36" fill="url(#pip-ground)"/>
+<g>
+  <circle cx="512" cy="150" r="112" fill="#FF7A59" opacity="0.32" filter="url(#pip-glow)"/>
+  <rect x="497" y="160" width="30" height="150" rx="15" fill="url(#pip-stalk)"/>
+  <circle cx="512" cy="150" r="52" fill="url(#pip-bulb)"/>
+  <circle cx="494" cy="132" r="15" fill="#FFFFFF" opacity="0.8"/>
+</g>
+<g>
+  <ellipse cx="512" cy="584" rx="340" ry="320" fill="url(#pip-body)"/>
+  <g clip-path="url(#pip-clip)">
+    <rect x="160" y="250" width="704" height="680" fill="url(#pip-shade)"/>
+    <ellipse cx="512" cy="584" rx="340" ry="320" fill="none" stroke="url(#pip-rim)" stroke-width="24"/>
+    <ellipse cx="372" cy="380" rx="128" ry="62" transform="rotate(-28 372 380)" fill="#FFFFFF" opacity="0.3" filter="url(#pip-soft)"/>
+    <ellipse cx="338" cy="356" rx="36" ry="18" transform="rotate(-28 338 356)" fill="#FFFFFF" opacity="0.7" filter="url(#pip-soft)"/>
+  </g>
+</g><g>
+  <ellipse cx="178" cy="600" rx="46" ry="102" fill="#442e9e"/>
+  <ellipse cx="160" cy="600" rx="28" ry="74" fill="url(#pip-ear)"/>
+  <ellipse cx="846" cy="600" rx="46" ry="102" fill="#442e9e"/>
+  <ellipse cx="864" cy="600" rx="28" ry="74" fill="url(#pip-ear)"/></g>
+<g>
+  <rect x="250" y="402" width="524" height="380" rx="172" fill="#2e1f6b" opacity="0.7"/>
+  <rect x="272" y="424" width="480" height="336" rx="150" fill="url(#pip-visor)"/>
+  <g clip-path="url(#pip-screen)">
+    <path d="M318 488 C370 446 470 436 560 444" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" opacity="0.2"/>
+    <ellipse cx="350" cy="690" rx="40" ry="18" fill="#FF7A59" opacity="0.55" filter="url(#pip-soft)"/>
+    <ellipse cx="674" cy="690" rx="40" ry="18" fill="#FF7A59" opacity="0.55" filter="url(#pip-soft)"/>
+    
+    <rect x="360" y="486" width="140" height="184" rx="70" fill="#bdaeff" opacity="0.45" filter="url(#pip-soft)"/>
+    <rect x="388" y="520" width="84" height="116" rx="42" fill="#bdaeff"/>
+    <rect x="404" y="536" width="30" height="50" rx="15" fill="#FFFFFF" opacity="0.6"/>
+    
+    <rect x="524" y="486" width="140" height="184" rx="70" fill="#bdaeff" opacity="0.45" filter="url(#pip-soft)"/>
+    <rect x="552" y="520" width="84" height="116" rx="42" fill="#bdaeff"/>
+    <rect x="568" y="536" width="30" height="50" rx="15" fill="#FFFFFF" opacity="0.6"/>
+  </g>
+</g></svg>

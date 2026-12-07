@@ -1,0 +1,6 @@
+[Default Applications]
+x-scheme-handler/http=ploomi-browser.desktop
+x-scheme-handler/https=ploomi-browser.desktop
+text/html=ploomi-browser.desktop
+x-scheme-handler/about=ploomi-browser.desktop
+x-scheme-handler/unknown=ploomi-browser.desktop

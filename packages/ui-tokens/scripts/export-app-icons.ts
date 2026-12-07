@@ -1,0 +1,27 @@
+import { mkdir, readdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+import { BRAND, plooSvg } from "./ploo-art.ts";
+
+const root = new URL("../../../", import.meta.url);
+const path = (name: string) => fileURLToPath(new URL(name, root));
+const sources = "packages/ui-tokens/assets/app-icons";
+
+const variants = (await readdir(path(sources)))
+  .filter((file) => file.endsWith(".png"))
+  .map((file) => ({ id: file.slice(0, -4), square: path(`${sources}/${file}`) }));
+const primary = await sharp(Buffer.from(plooSvg({ background: "ink" })), { density: 144 })
+  .resize(1024, 1024)
+  .flatten({ background: BRAND.ink })
+  .png()
+  .toBuffer();
+const icons = [{ id: "default", square: primary }, ...variants];
+
+// The web picker thumbnails for the icons people can choose in settings.
+await mkdir(path("apps/web/public/app-icons"), { recursive: true });
+for (const { id, square } of icons) {
+  await sharp(square)
+    .resize(128)
+    .webp({ quality: 88 })
+    .toFile(path(`apps/web/public/app-icons/${id}.webp`));
+}

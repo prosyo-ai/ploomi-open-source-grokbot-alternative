@@ -1,0 +1,43 @@
+.deepsec/
+node_modules
+__pycache__/
+*.py[cod]
+.turbo
+dist
+build
+coverage
+.playwright-report
+.playwright-cli
+test-results
+playwright-report
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+data
+apps/**/data
+.tmp
+.DS_Store
+apps/web/dist
+packages/db/src/generated
+infra/sandboxes/supervisor/dist
+*.log
+.cache
+artifacts
+!packages/db/src/artifacts/
+!packages/contracts/src/artifacts
+backups
+test-report
+verify-report
+design/
+
+# Lingui compiled catalogs — the Vite plugin and Metro compile .po at build time
+packages/i18n/locales/**/*.mjs
+packages/i18n/locales/**/*.js
+# Every string in the source, extracted before each production build
+packages/i18n/locales/messages.pot
+apps/web/scripts/msgids.json
+
+# Downloaded embedded computer screen SDK files
+apps/web/public/computer-screen/*.js
+apps/web/public/computer-screen/sdk/

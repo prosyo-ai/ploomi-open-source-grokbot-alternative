@@ -1,0 +1,38 @@
+// Values two files must agree on where neither can import the other: another language, a
+// stylesheet, a Compose file, or a package outside the other's dependency graph. Each pair reads
+// both sides, so changing one alone fails here.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** The one capture of `pattern` in `file`; a missing or repeated match fails as a broken pair. */
+function capture(file, pattern) {
+  const text = readFileSync(path.join(root, file), "utf8");
+  const matches = [...text.matchAll(new RegExp(pattern, `${pattern.flags.replace("g", "")}g`))];
+  assert.equal(matches.length, 1, `${file} should match ${pattern} once; update this check`);
+  return matches[0][1];
+}
+
+test("the supervisor refuses a page browser request with the code adapters recognise", () => {
+  assert.equal(
+    capture("infra/sandboxes/supervisor/src/routes.ts", /code: "(invalid_browser_request)"/),
+    capture(
+      "packages/adapter-kit/src/sandbox-errors.ts",
+      /export const INVALID_BROWSER_REQUEST = "([^"]+)";/,
+    ),
+  );
+});
+
+test("table column widths are capped at the cell's own max-width", () => {
+  assert.equal(
+    `${capture("packages/chat-ui/src/table-utils.ts", /const MAX_WIDTH_CHARS = (\d+);/)}ch`,
+    capture(
+      "packages/chat-ui/src/markdown-table.css",
+      /^\.rk-table-cell-text \{[^}]*max-width: (\S+);/m,
+    ),
+  );
+});

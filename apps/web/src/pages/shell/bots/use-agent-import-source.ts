@@ -1,0 +1,591 @@
+import { useLingui } from "@lingui/react/macro";
+import type {
+  AgentImportFile,
+  AgentImportMemoryDestination,
+  AgentImportPlan,
+  AssistantExportSource,
+  Bot,
+} from "@ploomi/contracts";
+import {
+  AGENT_IMPORT_MAX_BATCH,
+  ASSISTANT_EXPORT_PATHS,
+  assistantExportSource,
+  BOT_INSTRUCTIONS_MAX_LENGTH,
+  GROK_BOT_EXPORT_MAX_LENGTH,
+  PLOOMI_BOT_EXPORT_PATH,
+} from "@ploomi/contracts";
+import type { AgentImportAssistant, AgentImportReader, GrokBot } from "@ploomi/core";
+import {
+  AGENT_IMPORT_ARCHIVE_LIMITS,
+  AGENT_IMPORT_ASSISTANTS,
+  AGENT_IMPORT_NOT_FOUND,
+  AgentImportArchiveError,
+  ASSISTANT_EXPORT_FORMATS,
+  agentImportSkillFiles,
+  agentImportUncheckedByDefault,
+  agentImportUpload,
+  chooseAgentImportFiles,
+  GrokBotExportError,
+  grokBotExportJson,
+  hasAgentImportSecrets,
+  importedInstructions,
+  newClientId,
+  openAgentImportArchive,
+  parseGrokBotExport,
+  readPloomiBotExport,
+  textHash,
+} from "@ploomi/core";
+import { useEffect, useRef, useState } from "react";
+import { readAgentDocument } from "../../../lib/bots/agent-document";
+import {
+  agentImportErrorText,
+  assistantExportErrorText,
+  grokBotErrorText,
+  ploomiExportErrorText,
+  ploomiImportErrorText,
+} from "../../../lib/bots/agent-import-errors";
+import {
+  assistantFilesMaxBytes,
+  readAssistantFiles,
+} from "../../../lib/bots/assistant-export-files";
+import { useSpaceRpc } from "../../../lib/query/space-rpc";
+import { errorText } from "../../../lib/query/user-error";
+
+export type AgentImportSource = ReturnType<typeof useAgentImportSource>;
+
+/** Listed Bots, by id: unticked, imported, and why one was not. */
+export type ExportBatch = {
+  unpicked: ReadonlySet<string>;
+  created: ReadonlyMap<string, Bot>;
+  reasons: ReadonlyMap<string, string>;
+};
+const EMPTY_EXPORT_BATCH: ExportBatch = {
+  unpicked: new Set(),
+  created: new Map(),
+  reasons: new Map(),
+};
+
+/**
+ * A Bot of an export, as its import sends it, known by `id` across reads; or, with `refusal`,
+ * a chosen file that holds none, named by the file.
+ */
+export type ExportedBot = { id: string; name: string; content: string; refusal?: string };
+
+/** An assistant whose export is sent as one document: a reply to its prompt, or its data export. */
+export type ExportAssistant = Extract<AgentImportAssistant, { home: null }>;
+
+const assistantOf = (source: AssistantExportSource): ExportAssistant =>
+  AGENT_IMPORT_ASSISTANTS.find((item): item is ExportAssistant => item.id === source)!;
+
+// Keep each synchronous JSON parse bounded, including the workspace and history it drops.
+const PLOOMI_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Reads a folder, backup, or agent document on this device, previews what it would import, and
+ * holds the choices that preview starts with.
+ */
+export function useAgentImportSource() {
+  const { t } = useLingui();
+  const rpc = useSpaceRpc();
+  const [files, setFiles] = useState<AgentImportFile[]>([]);
+  const [source, setSource] = useState<AgentImportReader | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<{ path: string; home: string; content: string }[]>(
+    [],
+  );
+  const [hasSecretFiles, setHasSecretFiles] = useState(false);
+  const [includeSecrets, setIncludeSecrets] = useState(false);
+  // One key per import, so a retried create returns the bot the first one made.
+  const importKey = useRef<string | null>(null);
+  // Names of the other files in each skill's folder; never their contents.
+  const [skillFiles, setSkillFiles] = useState<Record<string, string[]>>({});
+  const [plan, setPlan] = useState<AgentImportPlan | null>(null);
+  const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
+  const [destinations, setDestinations] = useState<Record<string, AgentImportMemoryDestination>>(
+    {},
+  );
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  // Bots in one assistant's reply or data export, while the user picks which to import.
+  const [assistantBots, setAssistantBots] = useState<GrokBot[]>([]);
+  const [ploomiBots, setPloomiBots] = useState<ExportedBot[]>([]);
+  // Kept by each listed Bot's id, so a Bot read again after a review keeps its import key and
+  // shows as imported.
+  const [exportBatch, setExportBatch] = useState<ExportBatch>(EMPTY_EXPORT_BATCH);
+  const exportKeys = useRef(new Map<string, string>());
+  // Bumped by every new read, so a slower earlier one never lands over it.
+  const latestRead = useRef(0);
+  const [error, setError] = useState<string | null>(null);
+
+  function clearBots() {
+    setAssistantBots([]);
+    setPloomiBots([]);
+  }
+
+  function failure(err: unknown, fallback: string) {
+    const message = err instanceof Error ? err.message : "";
+    setError(
+      message === AGENT_IMPORT_NOT_FOUND
+        ? notFound()
+        : ((files[0]?.path === PLOOMI_BOT_EXPORT_PATH
+            ? ploomiImportErrorText(err)
+            : agentImportErrorText(err)) ?? errorText(err, fallback)),
+    );
+  }
+
+  function notFound() {
+    return t`No OpenClaw, Hermes or agent document found.`;
+  }
+
+  async function preview(
+    read: number,
+    next: AgentImportFile[],
+    { secrets = false, keepChoices = false, siblings = skillFiles } = {},
+  ) {
+    setError(null);
+    if (next.length === 0) {
+      setError(notFound());
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      const found = await rpc.bots.importPreview({
+        files: next,
+        includeSecrets: secrets,
+        skillFiles: siblings,
+      });
+      if (read !== latestRead.current) return;
+      setFiles(next);
+      setIncludeSecrets(secrets);
+      const flagged = agentImportUncheckedByDefault(found);
+      if (keepChoices && plan) {
+        // Turning the API key opt-in on or off keeps every choice; only new items get defaults.
+        const known = new Set(
+          [
+            ...plan.instructions,
+            ...plan.memory,
+            ...plan.skills,
+            ...plan.mcpServers,
+            ...plan.routines,
+            ...plan.leftovers,
+            ...plan.apiKeys,
+            ...(plan.model ? [plan.model] : []),
+          ].map((item) => item.id),
+        );
+        setUnchecked((current) => {
+          const merged = new Set(current);
+          for (const id of flagged) if (!known.has(id)) merged.add(id);
+          return merged;
+        });
+      } else {
+        setUnchecked(new Set(flagged));
+        setDestinations({});
+        setName(found.suggestedName);
+        setDescription(found.suggestedDescription);
+      }
+      setPlan(found);
+    } catch (err) {
+      if (read === latestRead.current) {
+        const path = next[0]?.path;
+        const noExport = err instanceof Error && err.message === AGENT_IMPORT_NOT_FOUND;
+        const exported = assistantExportSource(path);
+        if (noExport && exported)
+          setError(assistantExportErrorText("not_export", assistantOf(exported)));
+        else if (noExport && path === PLOOMI_BOT_EXPORT_PATH)
+          setError(ploomiExportErrorText("not_export"));
+        else failure(err, t`Could not read these files`);
+      }
+    } finally {
+      if (read === latestRead.current) setBusy(false);
+    }
+  }
+
+  function readError(err: unknown) {
+    if (err instanceof AgentImportArchiveError) {
+      return err.reason === "too_large"
+        ? t`These files are too large to import.`
+        : t`This backup could not be read.`;
+    }
+    return t`Could not read these files`;
+  }
+
+  /** Only the files an import uses leave the device; `.env`/`auth.json` are not read. */
+  async function loadSource(next: AgentImportReader, read = ++latestRead.current) {
+    setError(null);
+    clearBots();
+    setBusy(true);
+    try {
+      const chosen = await chooseAgentImportFiles(next.paths, next.read, {
+        includeSecrets: false,
+        size: next.size,
+      });
+      if (read !== latestRead.current) return;
+      const siblings = agentImportSkillFiles(
+        next.paths,
+        new Map(chosen.entries.map((entry) => [entry.path, entry.home])),
+      );
+      setSource(next);
+      setSourceFiles(chosen.entries);
+      setHasSecretFiles(chosen.hasSecretFiles);
+      setSkillFiles(siblings);
+      importKey.current = newClientId();
+      await preview(read, agentImportUpload(chosen.entries, { includeSecrets: false }), {
+        siblings,
+      });
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(readError(err));
+      setBusy(false);
+    }
+  }
+
+  /** The opt-in reads `.env`/`auth.json` now, and sends only their allowlisted entries. */
+  async function toggleSecrets(checked: boolean) {
+    if (!source) return;
+    const read = ++latestRead.current;
+    setBusy(true);
+    try {
+      const chosen = await chooseAgentImportFiles(source.paths, source.read, {
+        includeSecrets: checked,
+        size: source.size,
+      });
+      if (read !== latestRead.current) return;
+      setSourceFiles(chosen.entries);
+      await preview(read, agentImportUpload(chosen.entries, { includeSecrets: checked }), {
+        secrets: checked,
+        keepChoices: true,
+      });
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(readError(err));
+      setBusy(false);
+    }
+  }
+
+  async function pickFolder(list: FileList | null) {
+    if (!list?.length) {
+      ++latestRead.current;
+      setBusy(false);
+      return;
+    }
+    const byPath = new Map(
+      [...(list ?? [])].map((file) => [file.webkitRelativePath || file.name, file]),
+    );
+    await loadSource({
+      paths: [...byPath.keys()],
+      read: (path) => byPath.get(path)!.text(),
+      size: (path) => byPath.get(path)?.size,
+    });
+  }
+
+  /** Unpacked on this device, one file at a time. */
+  async function pickArchive(file: File | undefined) {
+    const read = ++latestRead.current;
+    // Another source replaces any Bot choices an earlier reply left.
+    clearBots();
+    if (!file) {
+      setBusy(false);
+      return;
+    }
+    setError(null);
+    try {
+      if (file.size > AGENT_IMPORT_ARCHIVE_LIMITS.archiveBytes) {
+        throw new AgentImportArchiveError("too_large");
+      }
+      const bytes = await file.arrayBuffer();
+      if (read !== latestRead.current) return;
+      const archive = openAgentImportArchive(new Uint8Array(bytes));
+      await loadSource(archive, read);
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(readError(err));
+      setBusy(false);
+    }
+  }
+
+  useEffect(
+    () => () => {
+      ++latestRead.current;
+    },
+    [],
+  );
+
+  const secretsAvailable =
+    hasSecretFiles || sourceFiles.some(({ home, content }) => hasAgentImportSecrets(home, content));
+
+  /** A pasted reply or one chosen file: no folder, so no secrets or skill siblings. */
+  async function previewOne(read: number, file: AgentImportFile, key = newClientId()) {
+    setSource(null);
+    setSourceFiles([]);
+    setHasSecretFiles(false);
+    setSkillFiles({});
+    importKey.current = key;
+    await preview(read, [file], { siblings: {} });
+  }
+
+  async function previewDocument(content: string, read = ++latestRead.current) {
+    await previewOne(read, { path: "agent.md", content });
+  }
+
+  /** One Bot previews at once; a reply with several asks which. */
+  async function previewAssistantReply(
+    text: string,
+    assistant: ExportAssistant,
+    read = ++latestRead.current,
+  ) {
+    setError(null);
+    clearBots();
+    let bots: GrokBot[];
+    try {
+      if (assistant.id === "claude") throw new GrokBotExportError("not_export");
+      bots = parseGrokBotExport(text, ASSISTANT_EXPORT_FORMATS[assistant.id]);
+    } catch (err) {
+      if (!(err instanceof GrokBotExportError)) throw err;
+      setError(assistantExportErrorText(err.code, assistant));
+      setBusy(false);
+      return;
+    }
+    await showAssistantBots(bots, assistant.id, read);
+  }
+
+  async function showAssistantBots(bots: GrokBot[], source: AssistantExportSource, read: number) {
+    const [only] = bots;
+    if (only && bots.length === 1) {
+      const content = grokBotExportJson(only);
+      const bot = { id: content, name: only.name, content };
+      await previewExport(bot, ASSISTANT_EXPORT_PATHS[source], read);
+    } else {
+      setAssistantBots(bots);
+      setBusy(false);
+    }
+  }
+
+  async function previewExport(bot: ExportedBot, path: string, read = ++latestRead.current) {
+    const { id, content } = bot;
+    if (content.length > GROK_BOT_EXPORT_MAX_LENGTH) {
+      setError(grokBotErrorText("too_large"));
+      setBusy(false);
+      return;
+    }
+    // The key a batch used or will use for this Bot, so it can never be created twice.
+    let key = exportKeys.current.get(id);
+    if (!key) {
+      key = newClientId();
+      exportKeys.current.set(id, key);
+    }
+    await previewOne(read, { path, content }, key);
+  }
+
+  /** One chosen file as a bot, or, when it cannot come over, as a row saying why. */
+  async function readPloomiFile(file: File, alone: boolean): Promise<ExportedBot> {
+    // A file never read is only told apart by what the browser says about it.
+    let id = [file.name, file.size, file.lastModified].join("\n");
+    try {
+      if (file.size > PLOOMI_EXPORT_MAX_BYTES) throw new GrokBotExportError("too_large");
+      const text = await file.text();
+      // Known by its name and whole text, so choosing it again keeps its import key.
+      id = `${file.name}\n${textHash(text)}`;
+      const exported = readPloomiBotExport(text);
+      const content = JSON.stringify(exported);
+      if (content.length > GROK_BOT_EXPORT_MAX_LENGTH) {
+        throw new GrokBotExportError("too_large");
+      }
+      return { id, name: exported.bot.name.trim() || file.name, content };
+    } catch (err) {
+      // One file that cannot come over is listed with why; the others still import.
+      const tooLarge = err instanceof GrokBotExportError && err.code === "too_large";
+      if (alone && !tooLarge) throw err;
+      const refusal =
+        err instanceof GrokBotExportError ? ploomiExportErrorText(err.code) : readError(err);
+      return { id, name: file.name, content: "", refusal };
+    }
+  }
+
+  /**
+   * Read on this device; only what the import uses is sent, never files or history. Each file is
+   * its own bot, known by the file, so choosing it again keeps its import key.
+   */
+  async function pickPloomiFiles(list: FileList | null) {
+    const chosen = [...(list ?? [])];
+    // Choosing nothing keeps the bots listed and what was imported.
+    if (chosen.length === 0) return;
+    const read = ++latestRead.current;
+    clearBots();
+    setError(null);
+    const { archiveBytes } = AGENT_IMPORT_ARCHIVE_LIMITS;
+    if (chosen.length > AGENT_IMPORT_MAX_BATCH) {
+      const max = AGENT_IMPORT_MAX_BATCH;
+      setError(t`Choose at most ${max} exports at a time.`);
+      setBusy(false);
+      return;
+    }
+    // A file too large on its own is listed as refused, so only the others count.
+    const readable = chosen.filter((file) => file.size <= PLOOMI_EXPORT_MAX_BYTES);
+    if (readable.reduce((sum, file) => sum + file.size, 0) > archiveBytes) {
+      setError(t`These files are too large to import.`);
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
+    try {
+      // One file at a time, so parsing a large export never blocks the page for all of them.
+      const bots: ExportedBot[] = [];
+      const occurrences = new Map<string, number>();
+      for (const file of chosen) {
+        const bot = await readPloomiFile(file, chosen.length === 1);
+        if (read !== latestRead.current) return;
+        const occurrence = occurrences.get(bot.id) ?? 0;
+        occurrences.set(bot.id, occurrence + 1);
+        bots.push({ ...bot, id: JSON.stringify([bot.id, occurrence]) });
+      }
+      const [only] = bots;
+      if (only && bots.length === 1 && only.refusal === undefined)
+        await previewExport(only, PLOOMI_BOT_EXPORT_PATH, read);
+      else {
+        setPloomiBots(bots);
+        setBusy(false);
+      }
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(
+        err instanceof GrokBotExportError ? ploomiExportErrorText(err.code) : readError(err),
+      );
+      setBusy(false);
+    }
+  }
+
+  async function pickAssistantFiles(list: FileList | null, assistant: ExportAssistant) {
+    const read = ++latestRead.current;
+    setBusy(true);
+    setError(null);
+    clearBots();
+    const chosen = [...(list ?? [])];
+    if (chosen.length === 0) {
+      setBusy(false);
+      return;
+    }
+    if (chosen.reduce((sum, file) => sum + file.size, 0) > assistantFilesMaxBytes(assistant.id)) {
+      setError(assistantExportErrorText("too_large", assistant));
+      setBusy(false);
+      return;
+    }
+    try {
+      const { replies, exported } = await readAssistantFiles(chosen, assistant.id);
+      if (read !== latestRead.current) return;
+      // Parts of one reply split across files join as a pasted reply's parts do.
+      const joined = replies.length
+        ? parseGrokBotExport(replies.map(grokBotExportJson).join("\n\n"))
+        : [];
+      await showAssistantBots([...joined, ...exported], assistant.id, read);
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(
+        err instanceof GrokBotExportError
+          ? assistantExportErrorText(err.code, assistant)
+          : readError(err),
+      );
+      setBusy(false);
+    }
+  }
+
+  async function pickDocument(list: FileList | null) {
+    const read = ++latestRead.current;
+    clearBots();
+    const file = list?.[0];
+    if (!file) {
+      setBusy(false);
+      return;
+    }
+    try {
+      const text = await readAgentDocument(file);
+      if (read !== latestRead.current) return;
+      if (text === null) {
+        setError(t`These files are too large to import.`);
+        setBusy(false);
+        return;
+      }
+      await previewDocument(text, read);
+    } catch (err) {
+      if (read !== latestRead.current) return;
+      setError(readError(err));
+      setBusy(false);
+    }
+  }
+
+  /** Stops a read in progress; the Bots an export listed stay. */
+  function cancelRead() {
+    ++latestRead.current;
+    setBusy(false);
+  }
+
+  function stopReading() {
+    cancelRead();
+    clearBots();
+  }
+
+  function toggle(id: string, checked: boolean) {
+    setUnchecked((current) => {
+      const next = new Set(current);
+      if (checked) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const selectedInstructions = plan?.instructions.filter((item) => !unchecked.has(item.id)) ?? [];
+  const chosen = <T extends { id: string }>(items: T[] | undefined) =>
+    (items ?? []).filter((item) => !unchecked.has(item.id));
+  const keyedProviders = new Set(chosen(plan?.apiKeys).map((key) => key.provider));
+  // A model needs a connection now, or its provider's key in this import.
+  const modelUsable =
+    plan?.model?.status === "ready" ||
+    (plan?.model?.status === "needs_key" && keyedProviders.has(plan.model.provider));
+  const tooLong =
+    importedInstructions(plan?.source ?? "document", selectedInstructions).length >
+    BOT_INSTRUCTIONS_MAX_LENGTH;
+
+  const ready = Boolean(name.trim()) && !tooLong;
+
+  return {
+    files,
+    includeSecrets,
+    skillFiles,
+    importKey,
+    plan,
+    setPlan,
+    unchecked,
+    toggle,
+    destinations,
+    setDestinations,
+    name,
+    setName,
+    description,
+    setDescription,
+    busy,
+    setBusy,
+    error,
+    setError,
+    failure,
+    secretsAvailable,
+    toggleSecrets,
+    pickFolder,
+    pickArchive,
+    previewDocument,
+    pickDocument,
+    assistantBots,
+    previewAssistantReply,
+    previewExport,
+    pickAssistantFiles,
+    ploomiBots,
+    pickPloomiFiles,
+    exportBatch,
+    setExportBatch,
+    exportKeys,
+    cancelRead,
+    stopReading,
+    modelUsable,
+    tooLong,
+    ready,
+  };
+}
